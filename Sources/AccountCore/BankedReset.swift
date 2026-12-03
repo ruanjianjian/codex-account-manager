@@ -36,10 +36,12 @@ public enum BankedResetRule {
         guard let window = spent.max(by: { ($0.resetsAt ?? 0) < ($1.resetsAt ?? 0) }), let reset = window.resetsAt else { return nil }
         return Plan(creditID: usable.first?.id, window: window, idempotencyKey: key(accountID, reset), creditsLeft: count - 1)
     }
-    /// The same used-up window always gives the same key, so a retry after a lost reply or a restart
+    /// The same used-up window always gives the same key (bucketed to the nearest hour to tolerate
+    /// multi-second `resetsAt` drift from the service), so a retry after a lost reply or a restart
     /// is the same attempt to the service and can never spend a second credit.
     static func key(_ accountID: String, _ reset: Double) -> String {
-        var b = Array(SHA256.hash(data: Data("tibot-banked-reset|\(accountID)|\(Int(reset))".utf8)).prefix(16))
+        let bucket = Int((reset / 3600).rounded())
+        var b = Array(SHA256.hash(data: Data("tibot-banked-reset|\(accountID)|\(bucket)".utf8)).prefix(16))
         b[6] = b[6] & 0x0f | 0x50; b[8] = b[8] & 0x3f | 0x80
         return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15])).uuidString.lowercased()
     }

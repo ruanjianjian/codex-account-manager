@@ -100,18 +100,19 @@ struct Dango: View {
 struct LiveDango: View {
     let mood: MascotMood
     var busy = false
+    var active = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var blinking = false
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !busy || reduceMotion)) { timeline in
-            let bob = busy && !reduceMotion ? abs(sin(timeline.date.timeIntervalSinceReferenceDate * 7)) : 0
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active || !busy || reduceMotion)) { timeline in
+            let bob = active && busy && !reduceMotion ? abs(sin(timeline.date.timeIntervalSinceReferenceDate * 7)) : 0
             GeometryReader { proxy in
                 Dango(mood: mood == .open && blinking ? .blink : mood, lift: mood == .open ? bob : 0)
                     .offset(y: mood == .open ? 0 : -bob * proxy.size.height * 0.1)
             }
         }
-        .task(id: reduceMotion || mood != .open) {
-            guard !reduceMotion, mood == .open else { return }
+        .task(id: !active || reduceMotion || mood != .open) {
+            guard active, !reduceMotion, mood == .open else { blinking = false; return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(Double.random(in: 2.6...4.8)))
                 blinking = true

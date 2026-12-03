@@ -323,6 +323,8 @@ import AccountCore
         if notification.object as? NSWindow === window {
             // Closing a retained NSWindow does not reliably call SwiftUI onDisappear.
             store.endPersonalXInteraction()
+            window?.contentViewController = nil
+            window = nil
             NSApp.setActivationPolicy(.accessory)
         }
     }

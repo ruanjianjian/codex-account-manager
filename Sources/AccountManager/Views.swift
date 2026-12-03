@@ -71,7 +71,7 @@ struct AccountDetails: View {
                 }
             }
             Text(L("可用 banked reset：\(slot?.snapshot?.rates.rateLimitResetCredits?.availableCount.map(String.init) ?? "未知")", "Banked resets available: \(slot?.snapshot?.rates.rateLimitResetCredits?.availableCount.map(String.init) ?? "unknown")")).font(.headline)
-            Text(L("数量以服务返回的总数为准，明细可能只返回部分条目。第一版仅展示，不会消耗 reset。", "The count is the service's total; the details may list only some. Tibot only shows them and never uses a reset."))
+            Text(L("数量以服务返回的总数为准，明细可能只返回部分条目。默认仅在所有账号都没额度时自动使用 1 次，可在「设置 → 重置」关闭。", "The count is the service's total; the details may list only some. By default Tibot uses one only when every account is out; turn this off in Settings → Resets."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {

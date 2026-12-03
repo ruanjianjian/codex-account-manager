@@ -8,6 +8,7 @@ import AccountCore
     let port: Int
     let agent: GatewayAgent
     private var key = ""
+    private var lastPoolData: Data?
     private var watcher: Task<Void, Never>?
     private var killedChildren = false
     var onEvent: ((GatewayActivityEvent) -> Void)?
@@ -24,10 +25,16 @@ import AccountCore
                              launchAgents: home.appendingPathComponent("Library/LaunchAgents"))
     }
     func save(accounts: [GatewayAccount], preferred: String, clients: [GatewayClientIdentity], off: Bool = false) throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if !FileManager.default.fileExists(atPath: root.path) {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
         try loadKey()
-        let data = try JSONEncoder().encode(GatewayPool(key: key, preferred: preferred, accounts: accounts, clients: clients, off: off))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(GatewayPool(key: key, preferred: preferred, accounts: accounts, clients: clients, off: off))
+        if data == lastPoolData, FileManager.default.fileExists(atPath: agent.pool.path) { return }
         try PrivateAtomicFile.write(data, to: agent.pool)
+        lastPoolData = data
     }
     /// Routing off: no account tokens on disk, and Codex's own login goes straight through. The connected
     /// identities stay, so the gateway keeps recognizing those logins for when routing is back.

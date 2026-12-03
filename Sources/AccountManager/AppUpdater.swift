@@ -40,6 +40,8 @@ import AccountCore
 
     /// The newest release tag, when it is newer than this app.
     func newerRelease() async throws -> String? {
+        let session = self.session
+        defer { session.finishTasksAndInvalidate() }
         let (data, _) = try await session.data(from: source)
         guard let tag = AppVersion.latestTag(inInstaller: String(decoding: data, as: UTF8.self)) else { throw UpdateError.noRelease }
         return AppVersion.isNewer(tag, than: current) ? tag : nil
@@ -50,6 +52,8 @@ import AccountCore
         let zip = "Codex-Accounts-\(tag)-macos-arm64.zip"
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("codex-accounts-update-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var succeeded = false
+        defer { if !succeeded { try? FileManager.default.removeItem(at: work) } }
         let session = self.session
         defer { session.finishTasksAndInvalidate() }
         let archive = work.appendingPathComponent(zip)
@@ -70,6 +74,7 @@ import AccountCore
         guard let bundle = Bundle(url: app), bundle.bundleIdentifier == Bundle.main.bundleIdentifier,
               let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               AppVersion.numbers(version) == AppVersion.numbers(tag) else { throw UpdateError.wrongBundle }
+        succeeded = true
         return app
     }
 
