@@ -31,7 +31,7 @@ struct EmbeddedWidgetView: View {
                     GeometryReader { proxy in
                         if let spot {
                             let rect = proxy[spot]
-                            LiveDango(mood: tileMood, busy: store.routingActivity.count(for: activeID ?? "") > 0).frame(width: 30, height: 30)
+                            LiveDango(mood: tileMood, busy: store.routingActivity.count(for: activeID ?? "") > 0, active: store.embeddedVisible).frame(width: 30, height: 30)
                                 .keyframeAnimator(initialValue: 0.0, trigger: tileID) { tile, lift in tile.offset(y: lift) } keyframes: { _ in
                                     KeyframeTrack {
                                         CubicKeyframe(reduceMotion ? 0 : -20, duration: 0.2)

@@ -46,8 +46,10 @@ final class BankedResetTests: XCTestCase {
         let again = try XCTUnwrap(BankedResetRule.plan(accountID: "a", rates: rates(used: 100, hoursLeft: 60), now: now.addingTimeInterval(1800)))
         XCTAssertEqual(first.idempotencyKey, BankedResetRule.key("a", first.window.resetsAt!))
         XCTAssertEqual(again.idempotencyKey, BankedResetRule.key("a", first.window.resetsAt!))
-        XCTAssertNotEqual(BankedResetRule.key("a", 1), BankedResetRule.key("b", 1))
-        XCTAssertNotEqual(BankedResetRule.key("a", 1), BankedResetRule.key("a", 2))
+        // Multi-second resetsAt jitter from the API must stay on the same idempotency key.
+        XCTAssertEqual(BankedResetRule.key("a", 1_794_485_828), BankedResetRule.key("a", 1_794_485_834))
+        XCTAssertNotEqual(BankedResetRule.key("a", 3600), BankedResetRule.key("b", 3600))
+        XCTAssertNotEqual(BankedResetRule.key("a", 3600), BankedResetRule.key("a", 7200))
         XCTAssertNotNil(UUID(uuidString: first.idempotencyKey))
     }
     func testOnlyWhenEveryAccountIsOutAndOnlyOnTheLongestWait() throws {

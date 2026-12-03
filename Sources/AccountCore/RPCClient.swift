@@ -49,7 +49,13 @@ public enum ClientFailure: Error, LocalizedError {
         if process?.isRunning == true { return }
         let task = Task { @MainActor in try await self.launch() }
         startup = task
-        do { try await task.value; startup = nil } catch { startup = nil; stop(); throw error }
+        do {
+            try await task.value
+            if startup == task { startup = nil }
+        } catch {
+            if startup == task { startup = nil; stop() }
+            throw error
+        }
     }
     private func launch() async throws {
         guard FileManager.default.isExecutableFile(atPath: executable.path) else { throw ClientFailure.missingBinary }

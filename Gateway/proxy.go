@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/url"
@@ -16,15 +17,18 @@ import (
 // while Codex on its own works. Settings are re-read every 30 seconds, so switching a proxy app on
 // or off applies without restarting.
 type systemProxy struct {
-	read func() string
-	mu   sync.Mutex
-	at   time.Time
-	url  *url.URL
+	read       func() string
+	mu         sync.Mutex
+	at         time.Time
+	url        *url.URL
+	refreshing bool
 }
 
 func newSystemProxy() *systemProxy {
 	return &systemProxy{read: func() string {
-		out, err := exec.Command("/usr/sbin/scutil", "--proxy").Output()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--proxy").Output()
 		if err != nil {
 			return ""
 		}
@@ -40,11 +44,21 @@ func (p *systemProxy) For(r *http.Request) (*url.URL, error) {
 		return u, err
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.at.IsZero() || time.Since(p.at) > 30*time.Second {
-		p.url, p.at = parseSystemProxy(p.read()), time.Now()
+	stale := p.at.IsZero() || time.Since(p.at) > 30*time.Second
+	if !stale || p.refreshing {
+		u := p.url
+		p.mu.Unlock()
+		return u, nil
 	}
-	return p.url, nil
+	p.refreshing = true
+	p.mu.Unlock()
+
+	u := parseSystemProxy(p.read())
+
+	p.mu.Lock()
+	p.url, p.at, p.refreshing = u, time.Now(), false
+	p.mu.Unlock()
+	return u, nil
 }
 
 // parseSystemProxy reads `scutil --proxy`: an HTTPS proxy if enabled, else a SOCKS one.
@@ -59,7 +73,7 @@ func parseSystemProxy(text string) *url.URL {
 	for _, kind := range []struct{ prefix, scheme string }{{"HTTPS", "http"}, {"SOCKS", "socks5"}} {
 		host, port := values[kind.prefix+"Proxy"], values[kind.prefix+"Port"]
 		if values[kind.prefix+"Enable"] == "1" && host != "" && port != "" {
-			return &url.URL{Scheme: kind.scheme, Host: host + ":" + port}
+			return &url.URL{Scheme: kind.scheme, Host: net.JoinHostPort(host, port)}
 		}
 	}
 	return nil

@@ -115,4 +115,27 @@ final class GatewayConfigurationTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: path, withDestinationURL: target)
         XCTAssertThrowsError(try plan.install(key: String(repeating: "a", count: 64), port: 18455))
     }
+    func testInstallCreatesMissingHomeAndRestoresWithoutTrailingNewlineOrIndentedSection() throws {
+        let base = try directory()
+        let home = base.appendingPathComponent("missing-codex-home", isDirectory: true)
+        let root = try directory()
+        let plan = GatewayConfiguration(home: home, root: root)
+        let key = String(repeating: "b", count: 64)
+        try plan.install(key: key, port: 18455)
+        let path = home.appendingPathComponent("config.toml")
+        // Simulate an editor stripping the trailing newline at EOF.
+        let trimmed = try String(contentsOf: path, encoding: .utf8).trimmingCharacters(in: .newlines)
+        try Data(trimmed.utf8).write(to: path)
+        try plan.restore()
+        XCTAssertFalse(plan.installed)
+
+        // Simulate an indented user table appended after the gateway block.
+        try plan.install(key: key, port: 18455)
+        let withIndented = try String(contentsOf: path, encoding: .utf8) + "\n  [profiles.work]\n  model = \"gpt-5\"\n"
+        try Data(withIndented.utf8).write(to: path)
+        try plan.restore()
+        let restored = try String(contentsOf: path, encoding: .utf8)
+        XCTAssertTrue(restored.contains("[profiles.work]"))
+        XCTAssertFalse(restored.contains("codex_accounts_gateway"))
+    }
 }

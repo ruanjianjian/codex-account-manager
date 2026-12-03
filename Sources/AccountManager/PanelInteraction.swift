@@ -12,6 +12,7 @@ import OSLog
     var hide: () -> Void = {}
     private var hover = PanelHover()
     private var timer: Timer?
+    private var timerInterval: TimeInterval = 0
     private var menuDepth = 0
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
@@ -25,12 +26,7 @@ import OSLog
         self.panel = panel; self.trigger = trigger
         // NSStatusBarButton tracking callbacks are not reliable on all menu-bar
         // hosts. Sampling also detects entry while another app is frontmost.
-        let timer = Timer(timeInterval: 0.06, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.samplePointer() }
-        }
-        timer.tolerance = 0.015
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        scheduleTimer(interval: 0.2, tolerance: 0.05)
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
             MainActor.assumeIsolated {
@@ -91,18 +87,43 @@ import OSLog
         }
         return frames
     }
+    private func scheduleTimer(interval: TimeInterval, tolerance: TimeInterval) {
+        guard timerInterval != interval else { return }
+        timer?.invalidate()
+        timerInterval = interval
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.samplePointer() }
+        }
+        timer.tolerance = tolerance
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
     private func samplePointer() {
         guard let panel else { return }
+        let isPinned = pinned()
+        if isPinned && panel.isVisible {
+            scheduleTimer(interval: 0.25, tolerance: 0.08)
+            return
+        }
         let pointer = NSEvent.mouseLocation
+        let screens = NSScreen.screens
+        let nearMenuBar = screens.contains { $0.frame.contains(pointer) && pointer.y >= $0.frame.maxY - max(80, NSStatusBar.system.thickness + $0.safeAreaInsets.top + 40) }
+        if !panel.isVisible && !nearMenuBar {
+            scheduleTimer(interval: 0.2, tolerance: 0.05)
+            _ = hover.sample(now: ProcessInfo.processInfo.systemUptime, overTrigger: false, overPanel: false,
+                             visible: false, needsShow: true, pinned: isPinned, interacting: false)
+            return
+        }
+        scheduleTimer(interval: 0.06, tolerance: 0.015)
         let overTrigger = triggerFrames(at: pointer).contains { $0.contains(pointer) }
-        let pointerScreen = NSScreen.screens.first { $0.frame.contains(pointer) }
+        let pointerScreen = screens.first { $0.frame.contains(pointer) }
         let sameScreen = pointerScreen?.frame == panel.screen?.frame
         let action = hover.sample(now: ProcessInfo.processInfo.systemUptime,
                                   overTrigger: overTrigger,
                                   overPanel: panel.isVisible && panel.frame.contains(pointer),
                                   visible: panel.isVisible,
                                   needsShow: !panel.isVisible || !sameScreen,
-                                  pinned: pinned(),
+                                  pinned: isPinned,
                                   interacting: menuDepth > 0 || NSEvent.pressedMouseButtons != 0 || panel.inLiveResize || !canShow())
         switch action {
         case .show:
@@ -123,7 +144,7 @@ import OSLog
         hide()
     }
     func stop() {
-        timer?.invalidate(); timer = nil
+        timer?.invalidate(); timer = nil; timerInterval = 0
         monitors.forEach(NSEvent.removeMonitor); monitors.removeAll()
         observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
         workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver); workspaceObservers.removeAll()

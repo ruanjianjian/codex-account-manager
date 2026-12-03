@@ -410,7 +410,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}))
 	defer func() { g.emitRequest(r, event{Kind: "finished"}) }()
 	// A stored previous response lives on one account's server; it can only continue there.
-	pinned := len(obj["previous_response_id"]) > 0
+	var prevResponseID string
+	json.Unmarshal(obj["previous_response_id"], &prevResponseID)
+	pinned := prevResponseID != ""
 	// Encrypted history (reasoning, compaction) is readable by other accounts too (verified with real
 	// accounts on 2026-10-29), so it only prefers its owner and moves when the owner is unavailable.
 	sealed := pinned || path == "/responses/compact" || bytes.Contains(body, []byte(`"encrypted_content"`)) || bytes.Contains(body, []byte(`"encrypted_function_args"`))
@@ -506,8 +508,12 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var f fault
 		if eventStream(res.Header.Get("Content-Type"), reply) {
 			done, f = g.stream(w, r, reply, res, a, session, last, started)
-		} else if b, e := io.ReadAll(io.LimitReader(reply, 32<<20)); e != nil {
+		} else if b, e := io.ReadAll(io.LimitReader(reply, (32<<20)+1)); e != nil {
 			done = r.Context().Err() != nil || g.unreachable(w, r, req, a.ID, e, started)
+		} else if len(b) > 32<<20 {
+			g.emitRequest(r, event{Kind: "rejected", Reason: "response_too_large", Account: a.ID, Status: 502, Session: session, MS: since(started)})
+			fail(w, 502, "Upstream response exceeded the gateway limit.")
+			done = true
 		} else if len(b) == 0 {
 			done, f = g.closedEarly(w, r, a, last, started), faultUpstream
 		} else {
@@ -922,14 +928,25 @@ func (g *gateway) remember(session, id string) {
 	if session == "" {
 		return
 	}
-	if len(g.sticky) > 2048 {
+	now := time.Now()
+	if _, exists := g.sticky[session]; !exists && len(g.sticky) >= 2048 {
 		for k, v := range g.sticky {
-			if v.Until.Before(time.Now()) {
+			if v.Until.Before(now) {
 				delete(g.sticky, k)
 			}
 		}
+		for len(g.sticky) >= 2048 {
+			oldestKey := ""
+			var oldestUntil time.Time
+			for k, v := range g.sticky {
+				if oldestKey == "" || v.Until.Before(oldestUntil) {
+					oldestKey, oldestUntil = k, v.Until
+				}
+			}
+			delete(g.sticky, oldestKey)
+		}
 	}
-	g.sticky[session] = binding{ID: id, Until: time.Now().Add(365 * 24 * time.Hour)}
+	g.sticky[session] = binding{ID: id, Until: now.Add(365 * 24 * time.Hour)}
 	select {
 	case g.stickyWake <- struct{}{}:
 	default:
@@ -1005,6 +1022,9 @@ func (g *gateway) request(r *http.Request, path string, body []byte, a account, 
 // The model catalog from the first account that answers; false when none did and nothing was written.
 func (g *gateway) models(w http.ResponseWriter, r *http.Request, c config) bool {
 	for _, a := range c.Accounts {
+		if r.Context().Err() != nil {
+			return false
+		}
 		if a.Access == "" || a.Expires <= float64(time.Now().Unix()) {
 			continue
 		}
@@ -1016,10 +1036,10 @@ func (g *gateway) models(w http.ResponseWriter, r *http.Request, c config) bool 
 		if e != nil {
 			continue
 		}
-		b, e := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+		b, e := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
 		res.Body.Close()
 		// 304: the catalog Codex holds (its If-None-Match etag) is still current.
-		if e == nil && (res.StatusCode == 200 || res.StatusCode == 304) {
+		if e == nil && len(b) <= 8<<20 && (res.StatusCode == 200 || res.StatusCode == 304) {
 			relay(w, res, b, a.ID)
 			return true
 		}

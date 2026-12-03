@@ -254,7 +254,7 @@ private struct MascotHeader: View {
     var body: some View {
         let line = store.mascotLine(switched: switched)
         HStack(spacing: 8) {
-            LiveDango(mood: line.mood, busy: !store.routingActivity.active.isEmpty).frame(width: 24, height: 24)
+            LiveDango(mood: line.mood, busy: !store.routingActivity.active.isEmpty, active: store.desktopVisible).frame(width: 24, height: 24)
                 .allowsHitTesting(false)
             bubble(line)
         }

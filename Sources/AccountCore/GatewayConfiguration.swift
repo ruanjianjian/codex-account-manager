@@ -59,14 +59,14 @@ public struct GatewayConfiguration {
 
         """
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try PrivateAtomicFile.write(original, to: backup)
-        try PrivateAtomicFile.write(Data(result.utf8), to: applied)
-        // If interrupted here the app sees installed=true and refuses unsafe restoration.
         try PrivateAtomicFile.write(Data(result.utf8), to: path)
+        try PrivateAtomicFile.write(Data(result.utf8), to: applied)
     }
     private func parts(_ text: String) throws -> (provider: String, base: String?, block: String, remainder: String) {
         guard !text.contains("\"\"\""), !text.contains("'''") else { throw GatewayConfigurationError.conflict }
-        let pattern = #"(?m)^\[model_providers\.codex_accounts_gateway\][^\n]*\n(?:[^\[][^\n]*\n|\n)*"#
+        let pattern = #"(?m)^\[model_providers\.codex_accounts_gateway\][^\n]*(?:\n|$)(?:(?![ \t]*\[)[^\n]*(?:\n|$)|\n)*"#
         let regex = try NSRegularExpression(pattern: pattern)
         let ns = text as NSString
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
@@ -93,7 +93,8 @@ public struct GatewayConfiguration {
         guard path.standardizedFileURL == path.resolvingSymlinksInPath() else { throw GatewayConfigurationError.conflict }
         let current = try String(contentsOf: path, encoding: .utf8)
         let a = try parts(String(contentsOf: applied, encoding: .utf8)), b = try parts(current)
-        guard a.provider == b.provider, a.base == b.base, a.block == b.block else { throw GatewayConfigurationError.conflict }
+        guard a.provider == b.provider, a.base == b.base,
+              a.block.trimmingCharacters(in: .newlines) == b.block.trimmingCharacters(in: .newlines) else { throw GatewayConfigurationError.conflict }
         return current
     }
     public func restore() throws {

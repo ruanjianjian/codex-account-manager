@@ -657,8 +657,15 @@ enum SlotStatus: Equatable {
             nextPoll[id] = Date().addingTimeInterval(min(1800, 60 * pow(2, Double(count - 1))) + Double.random(in: 0...25))
         }
     }
+    private var lastClockTick = Date.distantPast
     private func tick() {
-        now = Date(); onChange?()
+        let current = Date()
+        let minuteChanged = Int(current.timeIntervalSince1970 / 60) != Int(lastClockTick.timeIntervalSince1970 / 60)
+        if minuteChanged {
+            lastClockTick = current
+            now = current
+            onChange?()
+        }
         retireCollectorsIfDesktopChanged()
         if gatewayEnabled {
             do { try updateGatewayPool() } catch { gatewayCaption = error.localizedDescription }
@@ -682,11 +689,11 @@ enum SlotStatus: Equatable {
         checkResetAnnouncements()
         retryResetRefresh()
         keepUpToDate()
-        if let started = loginStarted, now.timeIntervalSince(started) > 600 {
+        if let started = loginStarted, current.timeIntervalSince(started) > 600 {
             Task { await cancelLogin(); banner = L("本次登录等待已超时。已有连接未受影响，可重新连接。", "Waiting for the sign-in timed out. Existing connections are fine; you can reconnect.") }
         }
         for slot in saved.accounts {
-            if let reset = slot.snapshot?.rates.windows.compactMap(\.resetDate).min(), reset <= now,
+            if let reset = slot.snapshot?.rates.windows.compactMap(\.resetDate).min(), reset <= current,
                slot.snapshot?.fetchedAt ?? .distantPast < reset, status[slot.id] == .connected {
                 nextPoll[slot.id] = .distantPast
             }

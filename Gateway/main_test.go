@@ -488,9 +488,16 @@ func TestUntypedEventStreamStillStreams(t *testing.T) {
 
 // The helper has no proxy environment variables; it must follow the Mac's own proxy settings.
 func TestSystemProxyFollowsMacSettings(t *testing.T) {
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
+		t.Setenv(k, "")
+	}
 	https := "<dictionary> {\n  HTTPEnable : 0\n  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1\n}"
 	if u := parseSystemProxy(https); u == nil || u.String() != "http://127.0.0.1:7890" {
 		t.Fatal("https proxy", u)
+	}
+	ipv6 := "<dictionary> {\n  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : ::1\n}"
+	if u := parseSystemProxy(ipv6); u == nil || u.String() != "http://[::1]:7890" {
+		t.Fatal("ipv6 proxy", u)
 	}
 	socks := "<dictionary> {\n  SOCKSEnable : 1\n  SOCKSPort : 1080\n  SOCKSProxy : 10.0.0.2\n}"
 	if u := parseSystemProxy(socks); u == nil || u.String() != "socks5://10.0.0.2:1080" {
@@ -732,5 +739,60 @@ func TestAnAccountRefilledAfterItsLimitIsUsedAgain(t *testing.T) {
 	c.Accounts[0].Reset = float64(time.Now().Add(7 * 24 * time.Hour).Unix()) // banked reset: a new window
 	if w := ask(g, `{"input":"again"}`); w.Code != 200 {
 		t.Fatalf("refilled account still skipped: %d %s (upstream saw %v)", w.Code, w.Body, seen)
+	}
+}
+
+func TestNullOrEmptyPreviousResponseIDIsNotPinned(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, good)
+	}))
+	defer up.Close()
+	g := newGateway(func() (config, error) { return pool(), nil }, up.URL, func(event) {})
+	for _, body := range []string{`{"input":"hi","previous_response_id":null}`, `{"input":"hi","previous_response_id":""}`} {
+		if w := ask(g, body); w.Code != 200 {
+			t.Fatalf("expected 200 for %s, got %d %s", body, w.Code, w.Body)
+		}
+	}
+}
+
+func TestStickyBindingsEvictOldestAtCap(t *testing.T) {
+	g := newGateway(func() (config, error) { return pool(), nil }, "", func(event) {})
+	now := time.Now()
+	g.mu.Lock()
+	for i := 0; i < 2048; i++ {
+		g.sticky[fmt.Sprintf("s-%d", i)] = binding{ID: "one", Until: now.Add(time.Duration(i+1) * time.Minute)}
+	}
+	g.mu.Unlock()
+	g.remember("s-new", "two")
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.sticky) != 2048 {
+		t.Fatalf("sticky cap exceeded: %d", len(g.sticky))
+	}
+	if _, exists := g.sticky["s-0"]; exists {
+		t.Fatal("oldest binding s-0 was not evicted")
+	}
+	if b, exists := g.sticky["s-new"]; !exists || b.ID != "two" {
+		t.Fatalf("new binding missing: %+v", b)
+	}
+}
+
+func TestOversizedNonSSEResponseReturns502(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		chunk := bytes.Repeat([]byte("a"), 1<<20)
+		for i := 0; i < 33; i++ {
+			w.Write(chunk)
+		}
+	}))
+	defer up.Close()
+	g := newGateway(func() (config, error) { return pool(), nil }, up.URL, func(event) {})
+	req := httptest.NewRequest("POST", "http://127.0.0.1:18456/backend-api/codex/responses/compact", strings.NewReader(`{"input":"hi"}`))
+	req.Header.Set("Authorization", "Bearer "+pool().Key)
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, req)
+	if w.Code != 502 {
+		t.Fatalf("expected 502 on >32MiB non-SSE response, got %d", w.Code)
 	}
 }
